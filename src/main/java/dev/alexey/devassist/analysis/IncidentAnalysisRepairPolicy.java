@@ -27,10 +27,7 @@ public final class IncidentAnalysisRepairPolicy {
 		try {
 			return attempt(incident, semanticValidation);
 		}
-		catch (IncidentAnalysisConversionException exception) {
-			firstUsage = exception.usage();
-		}
-		catch (IncidentAnalysisValidationException exception) {
+		catch (IncidentAnalysisConversionException | IncidentAnalysisValidationException exception) {
 			firstUsage = exception.usage();
 		}
 		// Outside the catch scope: any failure on this final attempt propagates unchanged.

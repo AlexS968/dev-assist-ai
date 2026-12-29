@@ -47,7 +47,7 @@ class RagEvaluationOfflineTests {
         }));
         for (RagEvaluationScenario scenario : RagEvaluationCorpus.SCENARIOS) {
             assertThat(ids.add(scenario.scenarioId())).isTrue();
-            assertThat(RagEvaluationCorpus.DOCUMENTS).containsKey(scenario.knowledgeBaseKey());
+            assertThat(scenario.knowledgeBaseKey()).isIn(RagEvaluationCorpus.DOCUMENTS.keySet());
             assertThat(externalIds).containsAll(scenario.expectedRelevantExternalIds());
             assertThat(externalIds).containsAll(scenario.forbiddenExternalIds());
             assertThat(scenario.expectedRelevantExternalIds())

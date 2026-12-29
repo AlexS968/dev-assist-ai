@@ -12,6 +12,7 @@ import java.util.Set;
 
 /** Explicit, stateless validation boundary for the complete candidate graph. */
 public final class IncidentAnalysisValidator {
+	private static final String MUST_NOT_BE_NULL = ": must not be null";
 
 	public void validate(StructuredIncidentAnalysis analysis) {
 		List<String> errors = new ArrayList<>();
@@ -23,7 +24,7 @@ public final class IncidentAnalysisValidator {
 
 	private static void validateAnalysis(StructuredIncidentAnalysis analysis, List<String> errors) {
 		if (analysis == null) {
-			errors.add("analysis: must not be null");
+			errors.add("analysis" + MUST_NOT_BE_NULL);
 			return;
 		}
 		text(analysis.summary(), "summary", 500, errors);
@@ -47,7 +48,7 @@ public final class IncidentAnalysisValidator {
 
 	private static void validateCitationIds(List<String> ids, List<String> errors) {
 		if (ids == null) {
-			errors.add("citationIds: must not be null");
+			errors.add("citationIds" + MUST_NOT_BE_NULL);
 			return;
 		}
 		var seen = new HashSet<String>();
@@ -68,13 +69,13 @@ public final class IncidentAnalysisValidator {
 
 	private static void validateProbableCause(ProbableCause cause, String path, List<String> errors) {
 		if (cause == null) {
-			errors.add(path + ": must not be null");
+			errors.add(path + MUST_NOT_BE_NULL);
 			return;
 		}
 		text(cause.title(), path + ".title", 120, errors);
 		text(cause.explanation(), path + ".explanation", 500, errors);
 		if (cause.likelihood() == null) {
-			errors.add(path + ".likelihood: must not be null");
+			errors.add(path + ".likelihood" + MUST_NOT_BE_NULL);
 		}
 		strings(cause.evidenceToCheck(), path + ".evidenceToCheck", errors);
 	}
@@ -93,7 +94,7 @@ public final class IncidentAnalysisValidator {
 			Set<Integer> orders, List<String> errors) {
 		String path = "investigationSteps[" + index + "]";
 		if (step == null) {
-			errors.add(path + ": must not be null");
+			errors.add(path + MUST_NOT_BE_NULL);
 			return;
 		}
 		text(step.action(), path + ".action", 300, errors);
@@ -117,7 +118,7 @@ public final class IncidentAnalysisValidator {
 
 	private static boolean collection(List<?> values, String path, int max, List<String> errors) {
 		if (values == null) {
-			errors.add(path + ": must not be null");
+			errors.add(path + MUST_NOT_BE_NULL);
 			return false;
 		}
 		if (values.isEmpty() || values.size() > max) {
