@@ -7,6 +7,7 @@ import org.springframework.ai.ollama.api.OllamaApi;
 import org.springframework.ai.ollama.api.OllamaEmbeddingOptions;
 import org.springframework.ai.openai.OpenAiEmbeddingModel;
 import org.springframework.ai.openai.OpenAiEmbeddingOptions;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -38,9 +39,17 @@ public class EmbeddingConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = "app.rag.embedding.provider", havingValue = "openai", matchIfMissing = true)
-    KnowledgeEmbeddingGateway openAiKnowledgeEmbeddingGateway(OpenAiEmbeddingOptions options,
-            EmbeddingProfile profile) {
+    KnowledgeEmbeddingGateway knowledgeEmbeddingGateway(EmbeddingProfile profile, EmbeddingProperties properties,
+            Environment environment, ObjectProvider<OpenAiEmbeddingOptions> openAiOptions,
+            ObjectProvider<OllamaEmbeddingOptions> ollamaOptions) {
+        return switch (profile.provider()) {
+            case "openai" -> openAiGateway(openAiOptions.getObject(), profile);
+            case "ollama" -> ollamaGateway(properties, profile, environment, ollamaOptions.getObject());
+            default -> throw new IllegalArgumentException("Unsupported embedding provider");
+        };
+    }
+
+    private KnowledgeEmbeddingGateway openAiGateway(OpenAiEmbeddingOptions options, EmbeddingProfile profile) {
         OpenAiEmbeddingModel model = OpenAiEmbeddingModel.builder().options(options).build();
         return new OpenAiKnowledgeEmbeddingGateway(model, profile, System::nanoTime);
     }
@@ -51,9 +60,7 @@ public class EmbeddingConfiguration {
         return OllamaEmbeddingOptions.builder().model(properties.ollamaModel()).build();
     }
 
-    @Bean
-    @ConditionalOnProperty(name = "app.rag.embedding.provider", havingValue = "ollama")
-    KnowledgeEmbeddingGateway ollamaKnowledgeEmbeddingGateway(EmbeddingProperties properties,
+    private KnowledgeEmbeddingGateway ollamaGateway(EmbeddingProperties properties,
             EmbeddingProfile profile, Environment environment, OllamaEmbeddingOptions options) {
         String baseUrl = environment.getRequiredProperty("app.ai.ollama-base-url");
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();

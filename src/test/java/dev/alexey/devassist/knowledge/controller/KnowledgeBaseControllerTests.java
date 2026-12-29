@@ -2,6 +2,10 @@ package dev.alexey.devassist.knowledge.controller;
 
 import dev.alexey.devassist.knowledge.entity.KnowledgeBase;
 import dev.alexey.devassist.knowledge.repository.KnowledgeBaseRepository;
+import dev.alexey.devassist.knowledge.embedding.KnowledgeEmbeddingGateway;
+import dev.alexey.devassist.knowledge.embedding.EmbeddingProfile;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.test.web.servlet.ResultActions;
 import java.net.URI;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -122,5 +126,52 @@ class KnowledgeBaseControllerTests {
         mvc.perform(get("/api/v1/knowledge-bases/{id}", UUID.randomUUID()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.detail").value("KnowledgeBase not found."));
+    }
+
+    @Autowired TransactionTemplate transactions;
+
+    private static final String DOCUMENT = """
+            {"externalId":"pool","sourceType":"RUNBOOK","title":"Pool","content":"private text"}
+            """;
+
+    private ResultActions upload(Object id, String json) throws Exception {
+        return mvc.perform(post("/api/v1/knowledge-bases/{id}/documents", id)
+                .contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    @Test void disabledUploadAndRealLockContention() throws Exception {
+        assertThat(context.getBeansOfType(KnowledgeEmbeddingGateway.class)).isEmpty();
+        assertThat(context.getBeansOfType(EmbeddingProfile.class)).isEmpty();
+        var id = bases.saveAndFlush(new KnowledgeBase("pool", "Pool", null)).getId();
+        var other = bases.saveAndFlush(new KnowledgeBase("other", "Other", null)).getId();
+        transactions.executeWithoutResult(tx -> {
+            assertThat(bases.lockForIngestion(id)).isPresent();
+            try {
+                upload(id, DOCUMENT).andExpect(status().isConflict())
+                        .andExpect(jsonPath("$.detail").value("Concurrent document change. Retry the upload."));
+                upload(other, DOCUMENT).andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.embeddingStatus").value("RAG_DISABLED"));
+            } catch (Exception failure) {
+                throw new AssertionError(failure);
+            }
+        });
+        upload(id, DOCUMENT).andExpect(status().isCreated()).andExpect(jsonPath("$.chunkCount").value(1));
+        upload(id, DOCUMENT).andExpect(status().isOk()).andExpect(jsonPath("$.ingestionStatus").value("UNCHANGED"));
+    }
+
+    @Test void invalidUploadsNeverEchoInput() throws Exception {
+        var id = UUID.randomUUID();
+        upload(id, DOCUMENT).andExpect(status().isNotFound());
+        upload("invalid", DOCUMENT).andExpect(status().isBadRequest());
+        for (String json : new String[]{"{}", "{", DOCUMENT.replace("RUNBOOK", "INVALID"),
+                DOCUMENT.replace("\"RUNBOOK\"", "0"),
+                DOCUMENT.replace("Pool", " "), DOCUMENT.replace("pool", "x".repeat(256)),
+                DOCUMENT.replace("private text", "x".repeat(1_000_001)), DOCUMENT.replace("private text", "  "),
+                DOCUMENT.replace("{", "{\"sourceUri\":\"   \",")}) {
+            String body = upload(id, json).andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(body).doesNotContain("private text", "INVALID", "Exception");
+        }
     }
 }

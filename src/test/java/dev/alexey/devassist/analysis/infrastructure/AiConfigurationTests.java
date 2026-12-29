@@ -51,8 +51,12 @@ class AiConfigurationTests {
 			var properties = context.getBean(OpenAiCommonProperties.class);
 			assertThat(properties.getApiKey()).isEqualTo("not-a-real-context-test-key");
 			assertThat(properties.getMaxRetries()).isZero();
-			assertThat(properties.getTimeout()).isEqualTo(Duration.ofSeconds(20));
-			assertThat(context.getBean(AiProperties.class).timeout()).isEqualTo(Duration.ofSeconds(20));
+			assertThat(properties.getTimeout()).isEqualTo(Duration.ofSeconds(60));
+			var environment = context.getEnvironment();
+			assertThat(environment.getProperty("app.rag.embedding.timeout")).isEqualTo("20s");
+			assertThat(environment.getProperty("app.rag.retrieval.openai-similarity-threshold", Double.class)).isEqualTo(0.60);
+			assertThat(environment.getProperty("app.rag.retrieval.ollama-similarity-threshold", Double.class)).isEqualTo(0.70);
+			assertThat(context.getBean(AiProperties.class).timeout()).isEqualTo(Duration.ofSeconds(60));
 		});
 	}
 

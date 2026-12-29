@@ -26,3 +26,4 @@ risks.
 | [ADR-006](ADR-006-exact-rag-retrieval.md) | Exact profile-isolated cosine retrieval | Accepted |
 | [ADR-007](ADR-007-incident-knowledge-base-association.md) | Explicit optional Incident–KnowledgeBase association | Accepted |
 | [ADR-008](ADR-008-grounded-incident-analysis.md) | Grounded Incident analysis and backend-validated citations | Accepted |
+| [ADR-009](ADR-009-rest-document-ingestion.md) | REST document ingestion and document-scoped embedding | Accepted |

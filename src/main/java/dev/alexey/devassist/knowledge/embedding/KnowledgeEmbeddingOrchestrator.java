@@ -4,16 +4,19 @@ import dev.alexey.devassist.knowledge.embedding.exception.KnowledgeEmbeddingResp
 import dev.alexey.devassist.knowledge.embedding.infrastructure.EmbeddingProperties;
 import dev.alexey.devassist.knowledge.embedding.persistence.KnowledgeEmbeddingWriter;
 import dev.alexey.devassist.knowledge.exception.KnowledgeBaseNotFoundException;
+import dev.alexey.devassist.knowledge.model.KnowledgeDocumentIngestionResult;
 import dev.alexey.devassist.knowledge.repository.KnowledgeBaseRepository;
 import dev.alexey.devassist.knowledge.repository.KnowledgeChunkRepository;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.LongSupplier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @ConditionalOnProperty(name = "app.rag.enabled", havingValue = "true")
@@ -51,6 +54,22 @@ public class KnowledgeEmbeddingOrchestrator {
         List<KnowledgeChunkEmbeddingCandidate> selected = chunks.findEmbeddingCandidates(knowledgeBaseId,
                 profile.provider(), profile.model(), profile.dimensions(),
                 PageRequest.of(0, properties.maxChunksPerRun() + 1));
+        return process(knowledgeBaseId, selected, start);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public boolean embedDocument(KnowledgeDocumentIngestionResult document) {
+        long start = nanoTime.getAsLong();
+        var selected = chunks.findDocumentCandidates(document.knowledgeBaseId(), document.documentId(),
+                document.contentHash(), profile.provider(), profile.model(), profile.dimensions(),
+                PageRequest.of(0, properties.maxChunksPerRun() + 1));
+        process(document.knowledgeBaseId(), selected, start);
+        return chunks.isDocumentReady(document.knowledgeBaseId(), document.documentId(), document.contentHash(),
+                document.chunkCount(), profile.provider(), profile.model(), profile.dimensions());
+    }
+
+    private KnowledgeEmbeddingRunResult process(UUID knowledgeBaseId,
+            List<KnowledgeChunkEmbeddingCandidate> selected, long start) {
         boolean limitReached = selected.size() > properties.maxChunksPerRun();
         List<KnowledgeChunkEmbeddingCandidate> candidates = selected.subList(0,
                 Math.min(selected.size(), properties.maxChunksPerRun()));

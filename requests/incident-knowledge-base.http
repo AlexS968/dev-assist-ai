@@ -1,0 +1,77 @@
+# Start the local application and PostgreSQL, then run all four requests in order.
+# Each run creates fresh resources. No model or document upload is required.
+@associationUrl = http://localhost:8080/api/v1
+
+### 1. Create a KnowledgeBase
+< {%
+    client.global.clear("associationBaseId");
+    client.global.clear("associationIncidentId");
+    client.global.clear("associationLinkedId");
+%}
+POST {{associationUrl}}/knowledge-bases
+Content-Type: application/json
+
+{"key":"checkout-{{$uuid}}","name":"Checkout Service"}
+
+> {%
+    client.test("KnowledgeBase created", function () {
+        client.assert(response.status === 201 && !!response.body.id, "Expected a new KnowledgeBase");
+        client.global.set("associationBaseId", response.body.id);
+    });
+%}
+
+### 2. Create an unlinked incident
+< {%
+    client.global.clear("associationIncidentId");
+    if (!client.global.get("associationBaseId")) throw new Error("Run step 1 first");
+%}
+POST {{associationUrl}}/incidents
+Content-Type: application/json
+
+{"title":"Checkout timeout","description":"Checkout requests time out.","source":"MANUAL"}
+
+> {%
+    client.test("Incident created without a KnowledgeBase", function () {
+        client.assert(response.status === 201 && !!response.body.id && response.body.knowledgeBaseId === null, "Expected an unlinked incident");
+        client.global.set("associationIncidentId", response.body.id);
+    });
+%}
+
+### 3. Assign the KnowledgeBase
+< {%
+    client.global.clear("associationLinkedId");
+    if (!client.global.get("associationBaseId") || !client.global.get("associationIncidentId")) {
+        throw new Error("Run steps 1 and 2 first");
+    }
+%}
+PATCH {{associationUrl}}/incidents/{{associationIncidentId}}/knowledge-base
+Content-Type: application/json
+
+{"knowledgeBaseId":"{{associationBaseId}}"}
+
+> {%
+    client.test("KnowledgeBase assigned", function () {
+        client.assert(response.status === 200 && response.body.id === client.global.get("associationIncidentId"), "Unexpected incident");
+        client.assert(response.body.knowledgeBaseId === client.global.get("associationBaseId"), "Unexpected KnowledgeBase");
+        client.global.set("associationLinkedId", response.body.id);
+    });
+%}
+
+### 4. Clear the association
+< {%
+    if (!client.global.get("associationLinkedId") || client.global.get("associationLinkedId") !== client.global.get("associationIncidentId")) {
+        throw new Error("Assign the KnowledgeBase in step 3 first");
+    }
+%}
+PATCH {{associationUrl}}/incidents/{{associationLinkedId}}/knowledge-base
+Content-Type: application/json
+
+{"knowledgeBaseId":null}
+
+> {%
+    client.test("KnowledgeBase cleared", function () {
+        client.assert(response.status === 200 && response.body.id === client.global.get("associationLinkedId"), "Unexpected incident");
+        client.assert(response.body.knowledgeBaseId === null, "Expected a cleared association");
+        client.global.clear("associationLinkedId");
+    });
+%}

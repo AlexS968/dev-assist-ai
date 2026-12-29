@@ -1,0 +1,124 @@
+# Local only. Start the dedicated loopback app as documented in docs/architecture/rag.md.
+# Verify both providers are Ollama and OPENAI_API_KEY is unset before Run All.
+@demoUrl = http://localhost:8080/api/v1
+
+### 1. Create a fresh Payment Service knowledge base
+< {%
+    for (const key of ["demoBase", "demoDocument", "demoRelevant", "demoUnrelated", "demoCited"]) {
+        client.global.clear(key);
+    }
+%}
+POST {{demoUrl}}/knowledge-bases
+Content-Type: application/json
+
+{"key":"payment-{{$uuid}}","name":"Payment Service"}
+
+> {%
+    client.test("Fresh knowledge base", function () {
+        client.assert(response.status === 201 && !!response.body.id, "Creation failed");
+        client.global.set("demoBase", response.body.id);
+    });
+%}
+
+### 2. Upload and embed the evaluation runbook
+< {%
+    if (!client.global.get("demoBase")) throw new Error("Run step 1 first");
+    client.global.clear("demoDocument");
+%}
+POST {{demoUrl}}/knowledge-bases/{{demoBase}}/documents
+Content-Type: application/json
+
+{
+  "externalId": "payment-pool-runbook",
+  "title": "Payment Service database connection pool runbook",
+  "sourceType": "RUNBOOK",
+  "sourceUri": "https://example.invalid/payment/database-pool",
+  "content": "# Payment Service database connection pool runbook\n\nWhen Payment API returns HTTP 503 with HikariCP connection acquisition timeout, inspect active, idle, and pending connections. Compare HikariCP metrics with PostgreSQL max_connections and available database capacity. Identify slow queries, long transactions, and idle-in-transaction sessions before changing settings. Do not increase pool size without checking PostgreSQL capacity and the combined pool sizes of dependent services. Mitigate the blocking query or transaction first, then verify pending connections and error rate recover."
+}
+
+> {%
+    client.test("Runbook ready", function () {
+        const d = response.body;
+        client.assert(response.status === 201 && d.ingestionStatus === "CREATED", "Expected a new document");
+        client.assert(d.documentId && d.chunkCount > 0 && d.embeddingStatus === "READY", "Check embedding status");
+        client.global.set("demoDocument", d.documentId);
+    });
+%}
+
+### 3. Report pool exhaustion
+< {%
+    client.global.clear("demoRelevant");
+    if (!client.global.get("demoDocument")) throw new Error("Runbook is not ready");
+%}
+POST {{demoUrl}}/incidents
+Content-Type: application/json
+
+{
+  "title": "Payment API HTTP 503 with HikariCP connection acquisition timeout",
+  "description": "Active database connections are exhausted and pending requests rise.",
+  "source": "MANUAL",
+  "knowledgeBaseId": "{{demoBase}}"
+}
+
+> {%
+    client.test("Linked incident", function () {
+        client.assert(response.status === 201 && response.body.id && response.body.knowledgeBaseId === client.global.get("demoBase"), "Missing incident or link");
+        client.global.set("demoRelevant", response.body.id);
+    });
+%}
+
+### 4. Check backend-validated citations
+< {%
+    client.global.clear("demoCited");
+    if (!client.global.get("demoRelevant")) throw new Error("Missing incident");
+%}
+POST {{demoUrl}}/incidents/{{demoRelevant}}/analysis
+
+> {%
+    client.test("Grounded Ollama analysis", function () {
+        const r = response.body;
+        client.assert(response.status === 200 && r.provider === "ollama" && r.promptVersion === "incident-analysis-v3", "Unexpected runtime");
+        client.assert(r.groundingStatus === "CONTEXT_PROVIDED" && r.grounded === true, "Missing grounding");
+        client.assert(r.citations.some(c => c.documentId === client.global.get("demoDocument") && c.externalId === "payment-pool-runbook"), "Missing runbook citation");
+        const a = r.analysis;
+        client.assert(a.summary && a.probableCauses.length > 0 && a.investigationSteps.length > 0 && a.uncertainties.length > 0, "Incomplete analysis");
+        client.global.set("demoCited", "yes");
+    });
+%}
+
+### 5. Report an unrelated accessibility issue in the same service
+< {%
+    client.global.clear("demoUnrelated");
+    if (!client.global.get("demoCited")) throw new Error("Check step 4");
+%}
+POST {{demoUrl}}/incidents
+Content-Type: application/json
+
+{
+  "title": "Keyboard focus disappears in the theme selector",
+  "description": "Tabbing through color swatches hides the focus outline in dark mode. Screen reader labels are correct.",
+  "source": "MANUAL",
+  "knowledgeBaseId": "{{demoBase}}"
+}
+
+> {%
+    client.test("Same knowledge base", function () {
+        client.assert(response.status === 201 && response.body.id && response.body.knowledgeBaseId === client.global.get("demoBase"), "Missing incident or link");
+        client.global.set("demoUnrelated", response.body.id);
+    });
+%}
+
+### 6. Check no-context behavior
+< {%
+    if (!client.global.get("demoUnrelated")) throw new Error("Missing unrelated incident");
+%}
+POST {{demoUrl}}/incidents/{{demoUnrelated}}/analysis
+
+> {%
+    client.test("No relevant context", function () {
+        const r = response.body;
+        client.assert(response.status === 200 && r.provider === "ollama" && r.promptVersion === "incident-analysis-v3", "Unexpected runtime");
+        client.assert(r.groundingStatus === "NO_RELEVANT_CONTEXT" && r.grounded === false, "Unexpected context");
+        client.assert(Array.isArray(r.citations) && r.citations.length === 0, "Unexpected citations");
+    });
+%}

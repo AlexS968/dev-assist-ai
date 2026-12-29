@@ -14,6 +14,11 @@ public class KnowledgeBaseExceptionHandler extends ResponseEntityExceptionHandle
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "KnowledgeBase not found.");
     }
 
+    @ExceptionHandler(DocumentConflictException.class)
+    public ProblemDetail conflict() {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "Concurrent document change. Retry the upload.");
+    }
+
     @ExceptionHandler(KnowledgeBaseKeyAlreadyExistsException.class)
     public ProblemDetail duplicateKey(KnowledgeBaseKeyAlreadyExistsException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "KnowledgeBase key already exists.");

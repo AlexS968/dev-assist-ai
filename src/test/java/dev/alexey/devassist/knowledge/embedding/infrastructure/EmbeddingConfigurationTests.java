@@ -40,6 +40,7 @@ class EmbeddingConfigurationTests {
             assertThat(context).hasSingleBean(KnowledgeEmbeddingGateway.class);
             assertThat(context.getBean(KnowledgeEmbeddingGateway.class))
                     .isInstanceOf(OpenAiKnowledgeEmbeddingGateway.class);
+            assertThat(context).doesNotHaveBean(OllamaEmbeddingOptions.class);
             OpenAiEmbeddingOptions options = context.getBean(OpenAiEmbeddingOptions.class);
             assertThat(options.getDimensions()).isEqualTo(768);
             assertThat(options.toOpenAiCreateParams(java.util.List.of("text")).dimensions().orElseThrow()).isEqualTo(768L);
@@ -54,6 +55,7 @@ class EmbeddingConfigurationTests {
                     assertThat(context).hasSingleBean(KnowledgeEmbeddingGateway.class);
                     assertThat(context.getBean(KnowledgeEmbeddingGateway.class))
                             .isInstanceOf(OllamaKnowledgeEmbeddingGateway.class);
+                    assertThat(context).doesNotHaveBean(OpenAiEmbeddingOptions.class);
                     assertThat(context.getBean(OllamaEmbeddingOptions.class).getModel())
                             .isEqualTo("nomic-embed-text");
                 });

@@ -126,7 +126,7 @@ a slowly progressing response can take longer than the configured duration.
 On macOS run Ollama outside Docker for Apple Silicon acceleration. The model must
 already be installed. For an application inside Docker Desktop, use
 `OLLAMA_BASE_URL=http://host.docker.internal:11434` as appropriate for host access.
-Cold loading a 14B model can exceed the default 20s timeout. The first application
+Cold loading a 14B model can exceed the former 20s timeout. The first application
 Ollama smoke test succeeded with an explicit 60s override; see the recorded result
 below. No additional live Ollama/OpenAI call was made to document it.
 
@@ -150,7 +150,7 @@ The project owner reported the first successful Ollama call through the applicat
 | Completion | Answer complete |
 | OpenAI API usage for this call | None |
 
-The 60s timeout was a smoke-test override; the application default remains 20s.
+The smoke test overrode the then-default 20s with 60s. Chat now defaults to 60s.
 The null total is preserved, not synthesized from the reported input/output counts.
 No new live call was made to record this evidence. No credentials, full prompt,
 incident description or full model response are retained here.
@@ -197,7 +197,7 @@ truncate visible output. The current contract does not expose the finish reason.
 
 ## Transport timeout
 
-`app.ai.timeout` is a `Duration`, bound from `AI_TIMEOUT` with default `20s`.
+`app.ai.timeout` is a `Duration`, bound from `AI_TIMEOUT` with default `60s`.
 It is required, at least 1 ms and at most 2147483647 ms (OkHttp's millisecond range).
 Blank, zero, negative and out-of-range values are rejected at startup.
 

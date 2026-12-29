@@ -1,6 +1,7 @@
 package dev.alexey.devassist.incident.service;
 
 import dev.alexey.devassist.analysis.IncidentAnalysisGateway;
+import dev.alexey.devassist.analysis.grounding.IncidentAnalysisSource;
 import dev.alexey.devassist.analysis.IncidentAnalysisInput;
 import dev.alexey.devassist.analysis.IncidentAnalysisResult;
 import dev.alexey.devassist.analysis.model.StructuredIncidentAnalysis;
@@ -20,6 +21,10 @@ import dev.alexey.devassist.knowledge.repository.KnowledgeDocumentRepository;
 import dev.alexey.devassist.incident.entity.Incident;
 import dev.alexey.devassist.incident.enums.IncidentSource;
 import dev.alexey.devassist.incident.repository.IncidentRepository;
+import com.jayway.jsonpath.JsonPath;
+import dev.alexey.devassist.knowledge.embedding.exception.KnowledgeEmbeddingException;
+import org.springframework.test.web.servlet.ResultActions;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -49,7 +54,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @Testcontainers
 @SpringBootTest(properties = {"app.ai.provider=ollama", "app.rag.enabled=true",
-        "app.rag.embedding.provider=ollama"})
+        "app.rag.embedding.provider=ollama", "app.rag.embedding.batch-size=1"})
 class GroundedIncidentAnalysisIntegrationTests {
     @Container @ServiceConnection
     static final PostgreSQLContainer postgres = new PostgreSQLContainer(
@@ -247,5 +252,83 @@ class GroundedIncidentAnalysisIntegrationTests {
         float[] values = new float[768];
         values[0] = 1;
         return values;
+    }
+    private ResultActions create(String path, String json) throws Exception {
+        return mvc.perform(post("/api/v1/" + path).contentType("application/json").content(json))
+                .andExpect(status().isCreated());
+    }
+
+    private String createdId(String path, String json) throws Exception {
+        return JsonPath.read(create(path, json).andReturn().getResponse().getContentAsString(), "$.id");
+    }
+
+    private ResultActions analyzeLinked(String baseId, String symptom) throws Exception {
+        String id = createdId("incidents", """
+                {"title":"%s","description":"%s","source":"MANUAL","knowledgeBaseId":"%s"}
+                """.formatted(symptom, symptom, baseId));
+        return mvc.perform(post("/api/v1/incidents/{id}/analysis", id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.knowledgeBaseId").value(baseId))
+                .andExpect(jsonPath("$.analysis.summary").isNotEmpty());
+    }
+
+    private KnowledgeEmbeddingResult embedded(float[] values) {
+        return new KnowledgeEmbeddingResult(List.of(new KnowledgeEmbeddingVector(values)),
+                profile.provider(), profile.model(), 768, 2, Duration.ofMillis(1));
+    }
+
+    @Test void restUploadGroundsOnlyTheRelevantIncident() throws Exception {
+        when(embedding.embed(any())).thenReturn(embedded(vector()), embedded(vector()), embedded(otherVector()));
+        when(chat.analyze(any())).thenAnswer(invocation -> {
+            IncidentAnalysisInput input = invocation.getArgument(0);
+            var ids = input.context().sources().stream().map(IncidentAnalysisSource::sourceId).toList();
+            var a = analysis();
+            var answer = new StructuredIncidentAnalysis(a.summary(), a.probableCauses(),
+                    a.investigationSteps(), a.uncertainties(), ids);
+            return new IncidentAnalysisResult(answer, "fake", "model", "incident-analysis-v3",
+                    Instant.EPOCH, 10, 10, 5, 15, 1);
+        });
+        String baseId = createdId("knowledge-bases", """
+                {"key":"payment-%s","name":"Payment Service"}
+                """.formatted(UUID.randomUUID()));
+        var uploaded = create("knowledge-bases/" + baseId + "/documents", """
+                {"externalId":"pool","sourceType":"RUNBOOK","title":"Pool","content":"# Inspect HikariCP metrics"}
+                """).andExpect(jsonPath("$.embeddingStatus").value("READY"))
+                .andExpect(jsonPath("$.ingestionStatus").value("CREATED")).andReturn();
+        String documentId = JsonPath.read(uploaded.getResponse().getContentAsString(), "$.documentId");
+        analyzeLinked(baseId, "HikariCP timeout")
+                .andExpect(jsonPath("$.groundingStatus").value("CONTEXT_PROVIDED"))
+                .andExpect(jsonPath("$.grounded").value(true))
+                .andExpect(jsonPath("$.citations[0].documentId").value(documentId))
+                .andExpect(jsonPath("$.citations[0].externalId").value("pool"));
+        analyzeLinked(baseId, "Keyboard focus outline missing")
+                .andExpect(jsonPath("$.groundingStatus").value("NO_RELEVANT_CONTEXT"))
+                .andExpect(jsonPath("$.grounded").value(false))
+                .andExpect(jsonPath("$.citations").isEmpty());
+        verify(embedding, times(3)).embed(any());
+    }
+
+    @Test void laterBatchFailureKeepsFirstWriteAndRetrySkipsIt() throws Exception {
+        var base = bases.saveAndFlush(new KnowledgeBase("retry", "Retry", null));
+        String path = "knowledge-bases/" + base.getId() + "/documents";
+        String request = """
+                {"externalId":"pool","sourceType":"RUNBOOK","title":"Pool","content":"%s"}
+                """.formatted("x".repeat(1600));
+        when(embedding.embed(any())).thenReturn(embedded(vector()))
+                .thenThrow(new KnowledgeEmbeddingException("private diagnostics"))
+                .thenReturn(embedded(otherVector()));
+        String body = create(path, request).andExpect(jsonPath("$.embeddingStatus").value("PROVIDER_FAILED"))
+                .andExpect(jsonPath("$.chunkCount").value(2)).andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("private", "xxxx", "vector", "provider", "diagnostic");
+        UUID id = UUID.fromString(JsonPath.read(body, "$.documentId"));
+        var before = chunks.findByDocument_IdOrderByChunkIndexAsc(id);
+        assertThat(before.getFirst().getEmbedding()).containsExactly(vector());
+        assertThat(before.getLast().getEmbedding()).isNull();
+        mvc.perform(post("/api/v1/" + path).contentType("application/json").content(request))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.ingestionStatus").value("UNCHANGED"))
+                .andExpect(jsonPath("$.embeddingStatus").value("READY"));
+        var after = chunks.findByDocument_IdOrderByChunkIndexAsc(id);
+        assertThat(after.getFirst().getEmbeddedAt()).isEqualTo(before.getFirst().getEmbeddedAt());
+        assertThat(after.getLast().getEmbedding()).containsExactly(otherVector());
+        verify(embedding, times(3)).embed(any());
     }
 }
