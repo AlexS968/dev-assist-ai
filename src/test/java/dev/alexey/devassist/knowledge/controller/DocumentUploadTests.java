@@ -174,7 +174,9 @@ class DocumentUploadTests {
                 pending.status(), 1, pending.contentHash());
         assertThat(orchestrator.embedDocument(wrongBase)).isFalse();
         when(gateway.embed(any())).thenAnswer(call -> {
-            assertThat(call.getArgument(0, KnowledgeEmbeddingRequest.class).texts()).doesNotContain("pending");
+            assertThat(call.getArgument(0, KnowledgeEmbeddingRequest.class).texts())
+                    .isNotEmpty()
+                    .doesNotContain("pending");
             return vector();
         });
         upload("pool", "RUNBOOK", "CREATED", "READY", 1);

@@ -3,7 +3,12 @@ package dev.alexey.devassist.ragevaluation;
 import java.util.Map;
 import java.util.HashMap;
 import java.time.Duration;
+import dev.alexey.devassist.knowledge.embedding.KnowledgeEmbeddingGateway;
+import dev.alexey.devassist.knowledge.embedding.infrastructure.EmbeddingConfiguration;
 import dev.alexey.devassist.knowledge.embedding.infrastructure.EmbeddingProperties;
+import dev.alexey.devassist.knowledge.embedding.infrastructure.OpenAiKnowledgeEmbeddingGateway;
+import org.springframework.ai.openai.OpenAiEmbeddingOptions;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
@@ -65,6 +70,23 @@ class LiveRagProviderConfigurationTests {
         assertThat(options.getBaseUrl()).isEqualTo(LiveRagProviderConfiguration.OPENAI_BASE_URL);
         assertThat(options.getModel()).isEqualTo("text-embedding-3-small");
         assertThat(options.getMaxRetries()).isZero();
+    }
+
+    @Test void liveOptionsOverrideResolvesWithOneGatewayWithoutInference() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(EmbeddingConfiguration.class, LiveOpenAiEmbeddingOptionsConfiguration.class)
+                .withPropertyValues("app.rag.enabled=true", "app.rag.embedding.provider=openai",
+                        "app.rag.embedding.openai-model=text-embedding-3-small",
+                        "app.rag.embedding.ollama-model=nomic-embed-text", "app.rag.embedding.dimensions=768",
+                        "app.rag.embedding.timeout=60s", "app.rag.embedding.batch-size=32",
+                        "app.rag.embedding.max-chunks-per-run=500", "spring.ai.openai.api-key=fake-test-key")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(KnowledgeEmbeddingGateway.class);
+                    assertThat(context.getBean(KnowledgeEmbeddingGateway.class))
+                            .isInstanceOf(OpenAiKnowledgeEmbeddingGateway.class);
+                    assertThat(context.getBean(OpenAiEmbeddingOptions.class))
+                            .isSameAs(context.getBean("liveOpenAiEmbeddingOptions"));
+                });
     }
 
     @Test void missingAndUnknownSelectorsFailSafely() {

@@ -60,10 +60,10 @@ public class KnowledgeDocumentUploadService {
         try {
             return embeddings.get().embedDocument(document)
                     ? DocumentEmbeddingStatus.READY : DocumentEmbeddingStatus.PARTIAL;
+        } catch (KnowledgeEmbeddingResponseException exception) {
+            LOGGER.warn("Knowledge embedding failed: documentId={}, category=INVALID_RESPONSE", document.documentId());
+            return DocumentEmbeddingStatus.PROVIDER_FAILED;
         } catch (KnowledgeEmbeddingException exception) {
-            if (exception instanceof KnowledgeEmbeddingResponseException) {
-                LOGGER.warn("Knowledge embedding failed: documentId={}, category=INVALID_RESPONSE", document.documentId());
-            }
             return DocumentEmbeddingStatus.PROVIDER_FAILED;
         }
     }
