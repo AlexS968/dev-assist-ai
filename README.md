@@ -137,7 +137,11 @@ IntelliJ IDEA with HTTP Client support. Run the requests from top to bottom usin
 the gutter Run icons, or use Run All Requests. The creation request stores the
 incident ID in `client.global`; subsequent requests reuse it. Re-run the scenario
 from creation to obtain a fresh incident. The final two requests intentionally
-return 409 and 400.
+return 409 and 400. This sequence makes no model calls.
+
+For `POST /api/v1/knowledge-bases/{id}/documents` and grounded analysis, follow
+the [local Ollama demo](docs/architecture/rag.md#local-rest-demonstration)
+before running [requests/demo.http](requests/demo.http).
 
 ## Incident analysis
 
@@ -238,7 +242,7 @@ Local defaults are provided for development:
 | `OLLAMA_BASE_URL` | `http://localhost:11434` |
 | `AI_PROMPT_VERSION` | `incident-analysis-v3` |
 | `AI_MAX_OUTPUT_TOKENS` | `1000` |
-| `AI_TIMEOUT` | `20s` |
+| `AI_TIMEOUT` | `60s` |
 | `RAG_ENABLED` | `false`; enables embedding runtime when `true` |
 | `RAG_EMBEDDING_PROVIDER` | `openai` (allowed: `openai`, `ollama`) |
 | `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` |
@@ -310,8 +314,7 @@ To enable Ollama embeddings independently, set `RAG_ENABLED=true` and
 `RAG_EMBEDDING_PROVIDER=ollama`. For OpenAI chat with Ollama embeddings, keep
 `AI_PROVIDER=openai`; for Ollama chat with OpenAI embeddings, set
 `AI_PROVIDER=ollama`, `RAG_ENABLED=true`, `RAG_EMBEDDING_PROVIDER=openai` and
-provide `OPENAI_API_KEY`. These choices do not enable retrieval during Incident
-analysis or change its prompt.
+provide `OPENAI_API_KEY`. With RAG enabled, linked incidents can retrieve compatible chunks.
 
 To switch back, set `AI_PROVIDER=openai` and provide `OPENAI_API_KEY` securely in
 your environment. `OPENAI_MODEL` defaults to `gpt-6-luna`. Selection is explicit;
@@ -337,8 +340,7 @@ embedding credentials are required. Incident analysis does not depend on a
 KnowledgeBase or embedding provider. When enabled, embedding provider selection
 is independent of `AI_PROVIDER`: OpenAI embeddings require `OPENAI_API_KEY`,
 while Ollama embeddings use `OLLAMA_BASE_URL`. For local Ollama embeddings, run
-`ollama pull nomic-embed-text` before use. Ingestion does not automatically
-generate embeddings. See [RAG architecture](docs/architecture/rag.md)
+`ollama pull nomic-embed-text` before use. REST uploads embed the uploaded document when RAG is enabled. See [RAG architecture](docs/architecture/rag.md)
 and [ADR-005](docs/adr/ADR-005-embedding-foundation.md). Exact retrieval is
 available through an explicit application service call when RAG is enabled;
 it has no public endpoint. Incident analysis uses it for explicitly linked bases. It embeds a query only when
@@ -462,7 +464,7 @@ See the [structured contract](docs/architecture/structured-incident-analysis.md)
 - schema validity cannot establish factual correctness; 1000 tokens can still truncate output;
 - timeout expiry itself is tested without network I/O;
 - no authentication or authorization;
-- RAG storage, ingestion, explicit embedding orchestration, exact vector retrieval, optional Incident association and an offline evaluation harness exist; public upload API, automatic embedding and live quality calibration are pending;
+- RAG storage, ingestion, explicit embedding orchestration, exact vector retrieval, optional Incident association and an offline evaluation harness exist; REST upload is intended for local demos only;
 - no operational tools;
 - no cloud deployment;
 - Docker Compose currently starts PostgreSQL only;

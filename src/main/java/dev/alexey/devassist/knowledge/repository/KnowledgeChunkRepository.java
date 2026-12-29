@@ -16,15 +16,32 @@ public interface KnowledgeChunkRepository extends JpaRepository<KnowledgeChunk, 
     @Query("delete from KnowledgeChunk chunk where chunk.document.id = :documentId")
     void deleteByDocumentId(UUID documentId);
 
-    @Query("""
+    String CANDIDATES = """
             select new dev.alexey.devassist.knowledge.embedding.KnowledgeChunkEmbeddingCandidate(
                 chunk.id, chunk.document.knowledgeBase.id, chunk.content, chunk.contentHash)
             from KnowledgeChunk chunk
             where chunk.document.knowledgeBase.id = :knowledgeBaseId
               and (chunk.embedding is null or chunk.embeddingProvider <> :provider
                    or chunk.embeddingModel <> :model or chunk.embeddingDimensions <> :dimensions)
-            order by chunk.document.id, chunk.chunkIndex, chunk.id
-            """)
+            """;
+    String CHUNK_ORDER = " order by chunk.document.id, chunk.chunkIndex, chunk.id";
+
+    @Query(CANDIDATES + CHUNK_ORDER)
     List<KnowledgeChunkEmbeddingCandidate> findEmbeddingCandidates(UUID knowledgeBaseId,
             String provider, String model, int dimensions, Pageable pageable);
+
+    @Query(CANDIDATES + " and chunk.document.id = :documentId and chunk.document.contentHash = :hash" + CHUNK_ORDER)
+    List<KnowledgeChunkEmbeddingCandidate> findDocumentCandidates(UUID knowledgeBaseId, UUID documentId,
+            String hash, String provider, String model, int dimensions, Pageable pageable);
+
+    @Query("""
+            select count(c) > 0 and count(c) = :expected
+                and count(c) filter (where c.embedding is not null and c.embeddingProvider = :provider
+                    and c.embeddingModel = :model and c.embeddingDimensions = :dimensions) = :expected
+            from KnowledgeChunk c
+            where c.document.knowledgeBase.id = :knowledgeBaseId
+                and c.document.id = :documentId and c.document.contentHash = :hash
+            """)
+    boolean isDocumentReady(UUID knowledgeBaseId, UUID documentId, String hash, long expected,
+            String provider, String model, int dimensions);
 }

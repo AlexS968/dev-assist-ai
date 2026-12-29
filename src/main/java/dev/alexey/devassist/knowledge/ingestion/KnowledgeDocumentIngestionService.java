@@ -39,7 +39,7 @@ public class KnowledgeDocumentIngestionService {
     @Transactional
     public KnowledgeDocumentIngestionResult ingest(IngestKnowledgeDocumentCommand command) {
         validate(command);
-        KnowledgeBase base = bases.findById(command.knowledgeBaseId())
+        KnowledgeBase base = bases.lockForIngestion(command.knowledgeBaseId())
                 .orElseThrow(() -> new KnowledgeBaseNotFoundException(command.knowledgeBaseId()));
         String content = normalizer.normalize(command.content());
         String hash = hasher.hash(content);

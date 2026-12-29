@@ -150,4 +150,35 @@ class OpenApiTests {
 		jsonPath(schemas + "StructuredIncidentAnalysisDTO.properties.investigationSteps.maxItems").value(4).match(result);
 	}
 
+
+    @Test
+    void documentsUploadContract() throws Exception {
+        String op = "$.paths['/api/v1/knowledge-bases/{id}/documents'].post";
+        String request = "$.components.schemas.DocumentUploadRequestDTO.";
+        String response = "$.components.schemas.DocumentUploadResponseDTO.";
+        var result = MockMvcBuilders.webAppContextSetup(context).build().perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(op + ".summary").isNotEmpty())
+                .andExpect(jsonPath(op + ".requestBody.content['application/json'].schema['$ref']")
+                        .value("#/components/schemas/DocumentUploadRequestDTO"))
+                .andExpect(jsonPath(request + "required").value(containsInAnyOrder("externalId", "title", "sourceType", "content")))
+                .andExpect(jsonPath(request + "properties.sourceType.enum").value(containsInAnyOrder(
+                        "RUNBOOK", "TROUBLESHOOTING_GUIDE", "ARCHITECTURE_NOTE")))
+                .andExpect(jsonPath(request + "properties.content.maxLength").value(1_000_000))
+                .andExpect(jsonPath(request + "properties.sourceUri.maxLength").value(2000))
+                .andExpect(jsonPath(response + "required").value(containsInAnyOrder(
+                        "documentId", "ingestionStatus", "chunkCount", "embeddingStatus")))
+                .andExpect(jsonPath(response + "properties.ingestionStatus.enum").value(containsInAnyOrder(
+                        "CREATED", "UPDATED", "UNCHANGED", "UPDATED_METADATA")))
+                .andExpect(jsonPath(response + "properties.embeddingStatus.enum").value(containsInAnyOrder(
+                        "READY", "RAG_DISABLED", "PARTIAL", "PROVIDER_FAILED"))).andReturn();
+        for (String code : new String[]{"200", "201"}) {
+            jsonPath(op + ".responses['" + code + "'].content['application/json'].schema['$ref']")
+                    .value("#/components/schemas/DocumentUploadResponseDTO").match(result);
+        }
+        for (String code : new String[]{"400", "404", "409"}) {
+            jsonPath(op + ".responses['" + code + "'].content['application/problem+json'].schema['$ref']")
+                    .value("#/components/schemas/ProblemDetail").match(result);
+        }
+    }
 }

@@ -2,7 +2,48 @@
 
 A KnowledgeBase holds controlled documentation for one application or system. Its stable `key` identifies the system; `name` is display text. Documents are scoped to a base, and chunks belong to documents. The same `external_id` can appear in different bases, but not twice within one base. An empty KnowledgeBase is valid. Database foreign keys cascade deletion from base to document to chunk.
 
-The provider-neutral `KnowledgeDocumentIngestionService` accepts a command containing a KnowledgeBase UUID, external ID, title, source type, optional source URI and Markdown content. It reads neither local files nor URLs. There is no public upload API yet because authentication, authorization, upload limits and an external ingestion contract have not been defined. LLM responses and incident descriptions are never automatically treated as documentation.
+The provider-neutral `KnowledgeDocumentIngestionService` accepts a command containing a KnowledgeBase UUID, external ID, title, source type, optional source URI and Markdown content. It reads neither local files nor URLs. LLM responses and incident descriptions are never automatically treated as documentation.
+
+## Local REST demonstration
+
+`POST /api/v1/knowledge-bases/{id}/documents` accepts JSON with nonblank
+`externalId` (255), `title` (500), Markdown `content` (1,000,000 UTF-16 code units)
+and `sourceType` (`RUNBOOK`, `TROUBLESHOOTING_GUIDE` or `ARCHITECTURE_NOTE`).
+Optional `sourceUri` is nonblank metadata up to 2,000 characters.
+
+The response contains `documentId`, `ingestionStatus`, `chunkCount` and
+`embeddingStatus`. HTTP 201 means created and 200 means an existing document.
+Both indicate committed ingestion. Invalid requests return 400, unknown bases
+404 and concurrent ingestion conflicts 409. Errors use ProblemDetail.
+
+- `READY` means the saved revision has all expected compatible vectors at verification time.
+- `PARTIAL` means the limit, missing chunks or concurrent changes prevented verification.
+- `RAG_DISABLED` means ingestion completed without embedding.
+- `PROVIDER_FAILED` covers transport errors, timeouts and invalid provider responses.
+
+Repeat the same upload to resume incomplete work if its content is still current.
+See [ADR-009](../adr/ADR-009-rest-document-ingestion.md) for concurrency and retry limits.
+
+Use a trusted local machine with both models already installed. Check `ollama list`,
+confirm port 8080 is free and start the project database with `docker compose up -d postgres`.
+Start a dedicated application from the repository root with explicit settings.
+Spring Boot does not load `.env` automatically.
+
+```bash
+env -u OPENAI_API_KEY SERVER_ADDRESS=127.0.0.1 \
+  AI_PROVIDER=ollama OLLAMA_MODEL=qwen3:14b OLLAMA_BASE_URL=http://localhost:11434 \
+  RAG_ENABLED=true RAG_EMBEDDING_PROVIDER=ollama OLLAMA_EMBEDDING_MODEL=nomic-embed-text \
+  RAG_EMBEDDING_DIMENSIONS=768 RAG_RETRIEVAL_OLLAMA_SIMILARITY_THRESHOLD=0.70 \
+  AI_PROMPT_VERSION=incident-analysis-v3 AI_MAX_OUTPUT_TOKENS=1000 AI_TIMEOUT=60s \
+  ./mvnw spring-boot:run
+```
+
+Check `http://localhost:8080/actuator/health` and verify both provider settings
+before running [demo.http](../../requests/demo.http) in order in IntelliJ.
+The client cannot determine provider configuration from health. Each run creates
+a fresh base, uploads a runbook and checks a cited analysis and an unrelated
+incident. Inspect any failed assertion. Model output and similarity can vary.
+Keep this unauthenticated API off the public internet.
 
 ## Normalization and hashing
 
@@ -21,13 +62,13 @@ Chunks are exact substrings of normalized document content. Metadata `characterS
 - `UPDATED_METADATA`: title, source type or source URI changed but content hash matches; update the document without replacing chunks.
 - `UPDATED`: normalized content changed; update document fields and hash, delete prior chunks, flush deletion, then insert and flush replacements in the same transaction. Failure rolls the transaction back.
 
-The database unique constraint on `(knowledge_base_id, external_id)` is the final uniqueness guard. Concurrent first ingestion for one external ID can race after both transactions observe absence; one transaction fails and rolls back safely. Concurrent updates to an existing document are not serialized by an application lock and can overwrite one another or fail on chunk-index uniqueness; callers must serialize such writes until an explicit concurrency policy is added. There is no retry or distributed lock.
+The database unique constraint on `(knowledge_base_id, external_id)` is the final uniqueness guard. Ingestion takes a fail-fast row lock on the base before checking document identity. REST upload releases it before synchronous embedding. Internal ingestion alone creates chunks without embeddings.
 
-Ingestion creates chunks without embeddings. Still pending: public document ingestion, automatic embedding, vector index and live quality calibration. An offline evaluation corpus and explicitly launched live harness are available. Grounded analysis uses bounded untrusted context and backend-validated citations; prompt injection remains a known risk.
+An offline evaluation corpus and explicitly launched live harness are available. Grounded analysis uses bounded untrusted context and backend-validated citations; prompt injection remains a known risk.
 
 ## Explicit Incident association and KnowledgeBase API
 
-A KnowledgeBase normally owns documentation for one project or service. `POST /api/v1/knowledge-bases` creates an empty base; `GET /api/v1/knowledge-bases/{id}` and paginated `GET /api/v1/knowledge-bases` expose only base metadata. Keys are trimmed but must already be lowercase machine-readable strings; names are trimmed. Duplicate keys return a safe 409 response. There is no public update, delete, ingestion, embedding or retrieval endpoint. Public deletion needs an authorization and audit policy.
+A KnowledgeBase normally owns documentation for one project or service. `POST /api/v1/knowledge-bases` creates an empty base; `GET /api/v1/knowledge-bases/{id}` and paginated `GET /api/v1/knowledge-bases` expose only base metadata. Keys are trimmed but must already be lowercase machine-readable strings; names are trimmed. Duplicate keys return a safe 409 response. There is no public base update, delete, standalone embedding or retrieval endpoint. Public deletion needs an authorization and audit policy.
 
 Incident creation accepts a nullable `knowledgeBaseId`, and `PATCH /api/v1/incidents/{id}/knowledge-base` explicitly assigns an existing base or clears the association. The application does not infer a base from title or description. A no-op PATCH preserves `updatedAt`; a real association change updates it. Flyway V5 adds a nullable indexed FK with `ON DELETE SET NULL`: deleting a base through persistence deletes its documents and chunks but preserves linked Incidents with a null FK. One base can serve many Incidents, while an Incident has at most one base. This relation exists even when `RAG_ENABLED=false`. The association alone does not invoke retrieval; analysis uses retrieval only when RAG is enabled. See [ADR-007](../adr/ADR-007-incident-knowledge-base-association.md).
 
@@ -54,11 +95,11 @@ Spring AI's built-in embedding auto-configuration is independently disabled by
 
 The embedding provider is independent of the incident chat provider. `RAG_EMBEDDING_PROVIDER` defaults to `openai` and accepts `openai` or `ollama`. `OPENAI_EMBEDDING_MODEL` defaults to `text-embedding-3-small`; `OLLAMA_EMBEDDING_MODEL` defaults to `nomic-embed-text`. `RAG_EMBEDDING_DIMENSIONS` defaults to 768 and currently accepts only 768. `RAG_EMBEDDING_TIMEOUT` defaults to `20s`. `RAG_EMBEDDING_BATCH_SIZE` defaults to 32 (1–256); `RAG_EMBEDDING_MAX_CHUNKS_PER_RUN` defaults to 500 (1–10000). These settings are validated only when RAG is enabled. OpenAI embeddings use `OPENAI_API_KEY`; Ollama embeddings reuse `OLLAMA_BASE_URL`. Pull the local model ahead of use with `ollama pull nomic-embed-text`. Provider selection does not change `AI_PROVIDER`.
 
-OpenAI explicitly sends `dimensions=768` in its embedding request and disables SDK retries. Ollama uses Spring AI's `/api/embed` client with an ordered list of inputs in one batch request and a transport-level connect/read timeout. Spring AI's Ollama implementation converts a missing `prompt_eval_count` to zero; the adapter reports zero as unknown (`null`) rather than claiming measured usage. The adapter validates response count, indices, finite values and dimensions, and returns only safe errors. No live request occurs at startup and ingestion does not call the gateway.
+OpenAI explicitly sends `dimensions=768` in its embedding request and disables SDK retries. Ollama uses Spring AI's `/api/embed` client with an ordered list of inputs in one batch request and a transport-level connect/read timeout. Spring AI's Ollama implementation converts a missing `prompt_eval_count` to zero; the adapter reports zero as unknown (`null`) rather than claiming measured usage. The adapter validates response count, indices, finite values and dimensions, and returns only safe errors. No live request occurs at startup and internal ingestion does not call the gateway.
 
 Flyway V3 adds nullable `vector(768)` plus provider, model, dimension and timestamp columns. Database checks require the five fields to be all null or all non-null, with dimension 768. Hibernate's official `hibernate-vector` module maps a defensively copied `float[]` using `SqlTypes.VECTOR`. Metadata-only document updates preserve embeddings; content changes replace chunks without embeddings.
 
-A stored embedding is compatible with the active `EmbeddingProfile` only when provider, model and dimensions all match. Equal dimensionality alone is insufficient. The explicit `KnowledgeEmbeddingOrchestrator.embedKnowledgeBase(id)` application service selects at most the configured run limit in deterministic document/index/ID order, reading one extra candidate to report `limitReached`. It sends ordered DOCUMENT batches outside a database transaction. A separate writer reloads each chunk, checks base, content hash and compatibility, then saves in its own short transaction. Flyway V4 and Hibernate `@Version` prevent lost updates; a conflict skips only that chunk. Per-chunk transactions cost additional round trips but isolate conflicts. Repeated runs skip compatible chunks and gradually replace incompatible profiles. Later provider failure leaves earlier batches committed, so the run can be restarted without clearing old vectors. No automatic retry, scheduler, background job or prompt grounding exists yet. Retrieval filters by the active profile. Each missing or stale chunk requires a paid or local embedding generation. An empty base returns a successful zero-count result with unknown token usage and never calls the provider. See [ADR-005](../adr/ADR-005-embedding-foundation.md).
+A stored embedding is compatible with the active `EmbeddingProfile` only when provider, model and dimensions all match. Equal dimensionality alone is insufficient. The explicit `KnowledgeEmbeddingOrchestrator.embedKnowledgeBase(id)` application service selects at most the configured run limit in deterministic document/index/ID order, reading one extra candidate to report `limitReached`. It sends ordered DOCUMENT batches outside a database transaction. A separate writer reloads each chunk, checks base, content hash and compatibility, then saves in its own short transaction. Flyway V4 and Hibernate `@Version` prevent lost updates; a conflict skips only that chunk. Per-chunk transactions cost additional round trips but isolate conflicts. Repeated runs skip compatible chunks and gradually replace incompatible profiles. Later provider failure leaves earlier batches committed, so the run can be restarted without clearing old vectors. No automatic retry, scheduler or background job runs. Retrieval filters by the active profile. Each missing or stale chunk requires a paid or local embedding generation. An empty base returns a successful zero-count result with unknown token usage and never calls the provider. See [ADR-005](../adr/ADR-005-embedding-foundation.md).
 
 Embedding requests carry `DOCUMENT` or `QUERY` purpose. OpenAI `text-embedding-3-small` receives unchanged text. Nomic's [model card](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5) requires `search_document: ` and `search_query: ` task prefixes. The [Ollama model page](https://ollama.com/library/nomic-embed-text) shows plain input examples and lists no task-prefixing template; the current `/api/embed` adapter therefore adds the prefix explicitly. Prefixes are applied only to provider input, leaving stored chunk content and content hash unchanged. Verify this assumption if replacing the Ollama model or template.
 
