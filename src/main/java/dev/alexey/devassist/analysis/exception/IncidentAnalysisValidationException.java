@@ -5,9 +5,11 @@ import dev.alexey.devassist.analysis.IncidentAnalysisAttemptUsage;
 import java.util.List;
 
 /** Contains only validator-generated field paths and fixed messages, never rejected values or causes. */
-public final class IncidentAnalysisValidationException extends IncidentAnalysisException {
+public final class IncidentAnalysisValidationException extends IncidentAnalysisException
+		implements RepairableAnalysisFailure {
 	private final IncidentAnalysisAttemptUsage usage;
 
+	@Override
 	public IncidentAnalysisAttemptUsage usage() {
 		return usage;
 	}
