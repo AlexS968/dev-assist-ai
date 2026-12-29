@@ -167,7 +167,7 @@ The project owner reported the first successful Ollama call through the applicat
 | Completion | Answer complete |
 | OpenAI API usage for this call | None |
 
-The 60s timeout was a smoke-test override; the application default remains 20s.
+The smoke test used a 60s override when the application default was 20s.
 The null total is preserved, not synthesized from the reported input/output counts.
 No new live call was made to record this evidence. No credentials, full prompt,
 incident description or full model response are retained here.
@@ -309,3 +309,8 @@ diagnostics. ADR-003 remains **Accepted**.
 
 Revisit or supersede this decision if provider compatibility or future evaluation
 shows that Spring AI cannot meet the required behavior without excessive workarounds.
+
+## Subsequent changes
+
+Chat now defaults to 60s. The [current contract](../architecture/structured-incident-analysis.md)
+uses v3 with source IDs. The earlier smoke results describe their original prompt versions.

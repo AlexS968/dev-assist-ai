@@ -1,0 +1,91 @@
+{
+  "analysis": {
+    "summary": "Payment API is returning HTTP 503 due to HikariCP connection acquisition timeout, with active connections exhausted and pending requests increasing.",
+    "probableCauses": [
+      {
+        "title": "Excessive database load",
+        "explanation": "High database load, such as from slow or long-running queries, could prevent HikariCP from acquiring connections in a timely manner, leading to timeouts and exhausted active connections.",
+        "likelihood": "HIGH",
+        "evidenceToCheck": [
+          "Check HikariCP metrics for active, idle, and pending connections.",
+          "Review PostgreSQL metrics for max_connections and available capacity.",
+          "Identify slow queries or long-running transactions that may be blocking connections."
+        ]
+      },
+      {
+        "title": "Insufficient connection pool size",
+        "explanation": "If the HikariCP pool size is too small for the current workload, it may not be able to handle the number of concurrent requests, resulting in timeouts and pending requests.",
+        "likelihood": "MEDIUM",
+        "evidenceToCheck": [
+          "Compare HikariCP pool size with PostgreSQL max_connections.",
+          "Check if pool size changes are being made without analyzing PostgreSQL capacity.",
+          "Verify if dependent services are using a combined pool size that exceeds the database's capacity."
+        ]
+      },
+      {
+        "title": "Blocking queries or transactions",
+        "explanation": "Queries or transactions that are not properly closed or are consuming resources for long periods can block other connections, leading to timeouts and pending requests.",
+        "likelihood": "HIGH",
+        "evidenceToCheck": [
+          "Identify idle-in-transaction sessions in PostgreSQL.",
+          "Check for queries that are running for longer than expected.",
+          "Verify if transactions are being properly committed or rolled back."
+        ]
+      }
+    ],
+    "investigationSteps": [
+      {
+        "order": 1,
+        "action": "Inspect HikariCP metrics for active, idle, and pending connections.",
+        "rationale": "This will help determine whether the connection pool is overwhelmed and identify patterns in connection usage."
+      },
+      {
+        "order": 2,
+        "action": "Identify slow queries or long-running transactions that may be blocking connections.",
+        "rationale": "These can be the root cause of the connection acquisition timeout and exhausted active connections."
+      },
+      {
+        "order": 3,
+        "action": "Verify PostgreSQL max_connections and available capacity.",
+        "rationale": "This will help determine if the database is at or near capacity, which can lead to connection pool exhaustion."
+      },
+      {
+        "order": 4,
+        "action": "Check if dependent services are using a combined pool size that exceeds the database's capacity.",
+        "rationale": "This can help identify if multiple services are collectively overloading the database, causing timeouts."
+      }
+    ],
+    "uncertainties": [
+      "There may be multiple dependent services using the same database, and their combined pool sizes may not be fully accounted for.",
+      "The root cause of the blocking query or transaction may not be identified without further analysis.",
+      "The database capacity may be misconfigured or not properly monitored, leading to inaccurate assessments."
+    ]
+  },
+  "provider": "ollama",
+  "model": "qwen3:14b",
+  "promptVersion": "incident-analysis-v3",
+  "generatedAt": "2026-12-29T15:29:12.280769Z",
+  "latencyMs": 24214,
+  "inputTokens": 526,
+  "outputTokens": 691,
+  "totalTokens": null,
+  "attemptCount": 1,
+  "groundingStatus": "CONTEXT_PROVIDED",
+  "grounded": true,
+  "citations": [
+    {
+      "sourceId": "S1",
+      "externalId": "payment-pool-runbook",
+      "documentTitle": "Payment Service database connection pool runbook",
+      "sourceType": "RUNBOOK",
+      "sourceUri": "https://example.invalid/payment/database-pool",
+      "chunkIndex": 0,
+      "similarity": 0.859279599018099
+    }
+  ],
+  "retrievalLatencyMs": 30,
+  "retrievalInputTokens": 29,
+  "retrievedChunkCount": 1,
+  "providedContextChunkCount": 1,
+  "providedContextCharacters": 589
+}

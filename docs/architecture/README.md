@@ -1,94 +1,69 @@
-# Current Architecture
+# Architecture
 
-This document describes the current modular application and RAG storage foundation.
+Dev Assistant AI runs as one modular Java 21 application with Spring Boot 4.1.1
+and Spring AI 2.0.1. The [workflow diagram](../../README.md#how-it-works)
+shows where upload and analysis share PostgreSQL and where they call models.
 
-## Runtime architecture
+## HTTP entry points
 
-```mermaid
-flowchart LR
-    Client[Developer or API Client]
-    App[Spring Boot Application]
-    Health[Actuator Health Endpoints]
-    Flyway[Flyway Migrations]
-    Data[JPA and JDBC]
-    Database[(PostgreSQL 17)]
+| Workflow | API under `/api/v1` | Example |
+|---|---|---|
+| Record and inspect incidents | `/incidents` and `/incidents/{id}` | [Incidents](../../requests/incidents.http) |
+| Create, list and read knowledge bases | `/knowledge-bases` and `/knowledge-bases/{id}` | [Knowledge bases](../../requests/knowledge-bases.http) |
+| Assign or clear a base | `PATCH /incidents/{id}/knowledge-base` | [Association](../../requests/incident-knowledge-base.http) |
+| Upload Markdown | `POST /knowledge-bases/{id}/documents` | [REST demo](../../requests/demo.http) |
+| Analyze a stored incident | `POST /incidents/{id}/analysis` | [Recorded responses](../evaluation/rag-evaluation.md#rest-demonstration) |
 
-    Client -->|HTTP| App
-    App --> Health
-    App --> Data
-    Flyway -->|Schema migrations| Database
-    Data -->|JDBC| Database
-```
+Controllers delegate to application services. MapStruct maps incident data to REST
+records. An incident can reference one knowledge base at creation or through PATCH.
+This explicit association scopes retrieval. It provides no access control.
 
-The application can run directly from IntelliJ IDEA or as a Docker container.
-PostgreSQL runs locally through Docker Compose.
+## Data and model boundaries
 
-## Build and test architecture
+- Flyway manages PostgreSQL 17 and pgvector. Hibernate validates the schema.
+  The [knowledge service](rag.md) normalizes and chunks Markdown in the ingestion
+  workflow. It commits before embedding and saves vectors in separate transactions.
+- Analysis reads an incident snapshot. With RAG enabled and a linked base, it
+  looks for compatible vectors, then embeds the query and runs an exact cosine
+  search. It selects whole chunks within a content budget.
+- The [chat adapters](ai-integration.md) request the same structured output from
+  OpenAI or Ollama. The [contract](structured-incident-analysis.md) covers strict
+  conversion, semantic validation, citation IDs and one possible repair.
+  Analysis and citations exist only in the response.
 
-```mermaid
-flowchart LR
-    Commit[Git Commit or Pull Request]
-    Actions[GitHub Actions]
-    Maven[Maven Verify]
-    Testcontainers[Testcontainers]
-    TestDatabase[(Temporary PostgreSQL)]
-    Image[Production Docker Image]
+## Build and runtime
 
-    Commit --> Actions
-    Actions --> Maven
-    Maven --> Testcontainers
-    Testcontainers --> TestDatabase
-    Maven -->|Success| Image
-```
+The [local setup](../configuration.md) uses Compose for the database. The
+[Dockerfile](../../Dockerfile) builds a separate application image with a Java 21
+runtime and a non-root `app` user. Build it with `docker build -t dev-assist-ai:local .`.
+Inside a container, localhost refers to that container. Configure reachable database
+and Ollama addresses before running the image.
 
-Integration tests do not depend on the developer's local PostgreSQL instance.
-Testcontainers creates an isolated database, and Flyway applies the production
-migrations before assertions are executed.
+[CI](../../.github/workflows/ci.yml) verifies the Maven build, runs SonarCloud
+analysis and builds the image. Integration tests apply the same migrations to
+isolated Testcontainers databases. [Live evaluation](../evaluation/rag-evaluation.md)
+requires an explicit run.
 
-## Deployment unit
+The [GitHub Actions run](https://github.com/AlexS968/dev-assist-ai/actions/runs/52584810781)
+for the historical `main` baseline at `9f3b488` completed 507 automated tests
+with no failures, errors, or skipped tests.
 
-The application is currently one modular Spring Boot deployment unit:
+## Roadmap
 
-```text
-dev-assist-ai.jar
-```
+The implemented phases describe the progression of the backend.
 
-The production container contains:
+| Phase | Scope |
+|---|---|
+| 0 | Engineering foundation |
+| 1 | Incident REST API and persistence |
+| 2 | LLM integration |
+| 3 | Structured output and bounded repair |
+| 4 | RAG knowledge base and grounded analysis |
 
-- a Java 21 runtime;
-- the executable application JAR;
-- a non-root `app` user.
+Phase 5, **Controlled Operational Tool Calling**, is a possible next step.
+It would start with read-only operations and explicit limits. Other future
+directions include broader evaluation, AI observability, security hardening and
+cloud deployment. MCP integration depends on an external client use case.
+A controlled agentic investigation workflow would need supporting evaluation evidence.
 
-It does not contain Maven, source code, or build tools.
-
-## Implemented components
-
-- Spring Boot application;
-- incident REST API and persistence;
-- OpenAI and Ollama adapters behind the incident analysis endpoint;
-- PostgreSQL persistence infrastructure with pgvector extension;
-- isolated KnowledgeBase, document and chunk persistence, with a minimal KnowledgeBase REST API;
-- optional explicit Incident–KnowledgeBase association and exact vector retrieval service;
-- Flyway schema migrations;
-- Actuator health endpoints;
-- Docker Compose development database;
-- Testcontainers integration testing;
-- multi-stage production Docker image;
-- GitHub Actions verification and image build.
-
-## Planned components
-
-The following components are not implemented yet:
-
-- final RAG evaluation and calibration;
-- operational tools;
-- MCP;
-- agentic workflow;
-- production cloud deployment.
-
-They will be added incrementally when their product use cases are implemented.
-
-See [AI infrastructure](ai-integration.md) for configuration, component boundaries,
-offline tests, and the remaining validation work.
-
-See [RAG storage boundaries and pending pipeline](rag.md).
+See the [decision records](../adr/README.md) for the reasoning behind the current design.

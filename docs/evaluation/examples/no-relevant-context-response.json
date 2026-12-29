@@ -1,0 +1,71 @@
+{
+  "analysis": {
+    "summary": "Tabbing through color swatches in dark mode causes keyboard focus to disappear, though screen reader labels are correct.",
+    "probableCauses": [
+      {
+        "title": "Focus styles not visible in dark mode",
+        "explanation": "The focus outline might be set to a color that blends with the dark background, making it invisible to users who rely on visual cues.",
+        "likelihood": "HIGH",
+        "evidenceToCheck": [
+          "Check the CSS for focus styles in dark mode and ensure they are contrasted against the background.",
+          "Test the application in dark mode with focus styles enabled to see if they are visible."
+        ]
+      },
+      {
+        "title": "Focus order disrupted by dynamic content",
+        "explanation": "The color swatches may be dynamically generated or updated, causing the focus order to be disrupted or skipped in some cases.",
+        "likelihood": "MEDIUM",
+        "evidenceToCheck": [
+          "Use browser developer tools to inspect the tab order and ensure that focus moves correctly between swatches."
+        ]
+      },
+      {
+        "title": "JavaScript event handling interferes with focus",
+        "explanation": "JavaScript may be interfering with the focus behavior, such as by removing focus from the swatch or not properly managing keyboard events.",
+        "likelihood": "MEDIUM",
+        "evidenceToCheck": [
+          "Check for JavaScript that may be manipulating the focus or interfering with tabbing behavior."
+        ]
+      }
+    ],
+    "investigationSteps": [
+      {
+        "order": 1,
+        "action": "Inspect the CSS for focus styles in dark mode and ensure they are visible.",
+        "rationale": "To determine if the focus outline is being hidden due to poor contrast with the dark background."
+      },
+      {
+        "order": 2,
+        "action": "Test the tabbing behavior manually in dark mode to observe if focus is lost.",
+        "rationale": "To confirm the issue and identify whether it affects all swatches or only some."
+      },
+      {
+        "order": 3,
+        "action": "Use browser developer tools to trace the focus order and JavaScript events related to the swatches.",
+        "rationale": "To identify if JavaScript is interfering with the focus or altering the tab order unexpectedly."
+      }
+    ],
+    "uncertainties": [
+      "It is unclear whether the issue is specific to certain swatches or affects all of them.",
+      "It is uncertain whether JavaScript is the root cause or if the issue is purely visual due to CSS.",
+      "There is no information on whether the issue occurs in all browsers or only specific ones."
+    ]
+  },
+  "provider": "ollama",
+  "model": "qwen3:14b",
+  "promptVersion": "incident-analysis-v3",
+  "generatedAt": "2026-12-29T15:29:31.902307Z",
+  "latencyMs": 15587,
+  "inputTokens": 411,
+  "outputTokens": 566,
+  "totalTokens": null,
+  "attemptCount": 1,
+  "groundingStatus": "NO_RELEVANT_CONTEXT",
+  "grounded": false,
+  "citations": [],
+  "retrievalLatencyMs": 3926,
+  "retrievalInputTokens": 33,
+  "retrievedChunkCount": 0,
+  "providedContextChunkCount": 0,
+  "providedContextCharacters": 0
+}

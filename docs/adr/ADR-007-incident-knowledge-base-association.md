@@ -15,3 +15,9 @@ Flyway V5 adds `incidents.knowledge_base_id` with `ON DELETE SET NULL`. Deleting
 ## Consequences
 
 Users must choose a base manually, which adds work but prevents silent cross-project context mixing. A greenfield Incident can be analyzed without any base. Future project or tenant authorization must constrain which bases a caller can associate with an Incident. Grounded generation and citations remain separate work.
+
+## Subsequent changes
+
+[ADR-008](ADR-008-grounded-incident-analysis.md) later connected this association
+to incident analysis. With RAG enabled, a linked knowledge base can now supply
+sources and citations. The association itself still makes no provider call.
