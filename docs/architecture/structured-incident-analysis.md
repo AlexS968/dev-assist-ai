@@ -1,14 +1,14 @@
-# Phase 3: structured incident analysis contract
+# Structured incident analysis contract
 
-Both adapters now request native structured output using one canonical resource,
-`schemas/incident-analysis-v3.json`. The gateway result and REST response carry
-`analysis` plus provider/model/promptVersion/timing/nullable token metadata and
-`attemptCount` (1 for initial success, 2 after successful repair).
-The old plain-text `content` field is removed. Controller still delegates only to
-service; service uses MapStruct to map to separate REST DTO records with Swagger
-annotations. Core records remain independent of Jackson and Swagger.
-ADR-003 is **Accepted** following the recorded live structured smoke tests for both providers.
-No live calls were made to implement the migration or repair policy.
+Both chat adapters request the same [v3 model output](../../src/main/resources/schemas/incident-analysis-v3.json).
+The model returns analysis fields and a required `citationIds` array at the top level.
+The service validates those IDs against the supplied sources before mapping the result.
+MapStruct keeps the core records independent of the REST DTOs and OpenAPI annotations.
+
+The HTTP response nests the findings under `analysis` and exposes resolved
+`citations`, grounding status, retrieval metrics, provider, model, prompt version,
+timing, nullable token counts and attempt count alongside it. Compare the
+[recorded responses](../evaluation/rag-evaluation.md#rest-demonstration).
 
 ## Contract
 
@@ -29,8 +29,8 @@ Records in `analysis.model`: `StructuredIncidentAnalysis`, `ProbableCause`,
 | step.rationale | Required, nonblank, at most 300 characters |
 | uncertainties | Required, 1–3 nonblank strings, each at most 250 characters |
 
-`likelihood` is qualitative model prioritization of hypotheses. It is neither a
-probability nor measured/calibrated confidence; HIGH does not establish truth.
+`likelihood` ranks hypotheses qualitatively. A HIGH rating cannot establish truth
+or quantify confidence.
 There is deliberately no `rootCause`: one incident report cannot establish a
 verified root cause. Required `uncertainties` make missing evidence and assumptions
 explicit. Structural validation cannot verify factual accuracy or meaningful uncertainty.
@@ -54,32 +54,6 @@ record is therefore an immutable candidate, not proof of validity. Strings are n
 trimmed, normalized or truncated. Blank uses Java `String.isBlank()` and length
 uses Java `String.length()` (UTF-16 code units).
 
-## JSON analysis payload
-
-This object is nested under `analysis` in the REST response. See README for the complete envelope.
-
-```json
-{
-  "summary": "Database requests are timing out; connection pressure is a hypothesis.",
-  "probableCauses": [
-    {
-      "title": "Connection pool exhaustion",
-      "explanation": "Long-running queries may be keeping connections occupied.",
-      "likelihood": "MEDIUM",
-      "evidenceToCheck": ["Compare active connections and wait time with pool limits."]
-    }
-  ],
-  "investigationSteps": [
-    {
-      "order": 1,
-      "action": "Inspect pool metrics during the incident window.",
-      "rationale": "Sustained saturation would support the connection pressure hypothesis."
-    }
-  ],
-  "uncertainties": ["Query duration metrics and database logs have not been provided."]
-}
-```
-
 ## Native enforcement and conversion
 
 OpenAI uses Spring AI 2.0.1 `OpenAiChatModel.ResponseFormat` with `JSON_SCHEMA`,
@@ -90,7 +64,7 @@ Ollama uses `OllamaApi.ChatRequest.format` with the same schema as a JSON object
 The schema requires all fields, describes types and enum values, and sets
 `additionalProperties=false` on every object. To keep the provider schema small
 and portable, sizes, nonblank strings and consecutive orders are enforced by the
-application validator (and explained in v2 prompts), not by schema keywords.
+application validator. Java uses strict deserialization and domain checks here.
 
 `IncidentAnalysisConverter` owns a dedicated Jackson 3 ObjectReader; the REST mapper
 is untouched. It rejects malformed JSON, comments/fences, trailing tokens, duplicate
@@ -100,16 +74,15 @@ No regex extraction or cleanup is attempted. Every parsed candidate, including a
 JSON null root, goes through `IncidentAnalysisValidator` before a result is returned.
 Parsing errors become `IncidentAnalysisConversionException` without the Jackson
 cause or raw content. Semantic failures remain `IncidentAnalysisValidationException`.
-Both extend `IncidentAnalysisException` and return the existing fixed 502 ProblemDetail;
-transport timeouts remain 504 and unknown incident IDs remain 404. No new logging
+Both extend `IncidentAnalysisException`. After failed repair they map to HTTP 502.
+Transport timeouts remain 504 and unknown incident IDs remain 404. No new logging
 of responses, incident data or prompts is introduced. Empty output retains its
 existing safe empty-response exception and 502 mapping.
 
-Only `incident-analysis-v3` is accepted at startup; v1 resources are preserved but
+Only `incident-analysis-v3` is accepted at startup; v1 and v2 resources are preserved but
 incompatible with this runtime. System/user roles remain separate. Incident data
 appears only in the user message. The prompt requests concise findings, not internal
-reasoning traces. The default output budget rises from 450 to 1000 tokens, reducing
-truncation risk at potentially higher cost/latency; overrides remain supported.
+reasoning traces. The default output budget is 1,000 tokens per attempt.
 The maximum contract size can still exceed that budget. One controlled repair is
 allowed as described below; SDK retries and provider fallback remain disabled.
 
@@ -117,8 +90,7 @@ allowed as described below; SDK retries and provider fallback remain disabled.
 
 Offline tests verify native request options, strict conversion, validation, REST
 mapping and safe errors, not model quality. The recorded v2 smoke tests establish only individual successful
-integration paths, not live repair behavior. Further evaluate v2
-with each configured model and provider version, including output limits, refusal,
+integration paths, not live repair behavior. Further v3 checks should cover output limits, refusal,
 truncation and useful uncertainties. A configured model override must support native
 schema output; provider rejection remains a safe failure, never prompt-only fallback.
 No schema can prove an incident's root cause or calibrate model likelihood.
@@ -153,7 +125,7 @@ Repair improves contract reliability, not factual correctness, and can still fai
 with the existing safe 502 (or 504 for timeout). See the
 [orchestration details](ai-integration.md#controlled-structured-output-repair).
 
-## Post-repair-policy live evidence
+## Historical v2 evidence after the repair policy
 
 The project owner reported HTTP 200 from both providers with
 `promptVersion=incident-analysis-v2`, successful structured conversion and semantic
@@ -179,4 +151,9 @@ full responses, credentials or validation diagnostics are retained. ADR-003 rema
 
 ## Citation IDs
 
-V3 adds a required, possibly empty `citationIds` array. IDs refer only to backend-assigned sources actually supplied to the chat model. Citation metadata is resolved by the backend and is not accepted from model output. A citation does not prove factual correctness.
+After conversion, the application validator rejects blank or duplicate IDs.
+On each attempt, the policy also checks membership in the supplied context. A violation can trigger the one allowed repair.
+After success, Java resolves titles, URIs and identifiers from selected sources.
+An empty array is valid even with context. A citation links the response to a
+supplied source without verifying individual claims. See the
+[grounding statuses](rag.md#grounded-incident-analysis).

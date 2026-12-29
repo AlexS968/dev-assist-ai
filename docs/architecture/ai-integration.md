@@ -1,18 +1,21 @@
-# Phase 3: structured incident analysis
+# AI integration and incident analysis
 
 `POST /api/v1/incidents/{id}/analysis` generates a synchronous analysis for an
 existing incident. The request has no body. It returns 200 with structured analysis, provider,
 model, promptVersion, generatedAt, latencyMs, attemptCount and nullable inputTokens/outputTokens/totalTokens.
-An unknown UUID returns the existing 404 ProblemDetail; provider failures and
-null/empty/blank content return a sanitized 502 ProblemDetail. Transport timeouts
+The response also includes grounding status, retrieval metrics and resolved citations.
+An unknown incident UUID returns HTTP 404. Chat provider failures and
+empty model output return a sanitized 502 ProblemDetail. Chat transport timeouts
 return 504 with a fixed safe message. No analysis is saved.
 
 ## Components and boundary
 
 - `IncidentApi` declares the HTTP and OpenAPI contract. `IncidentController` only
   delegates to services; it has no mapper, repository or gateway dependency.
-- `IncidentAnalysisService` loads the incident, creates an immutable title/description
-  snapshot, invokes `IncidentAnalysisRepairPolicy` around the selected gateway, and maps the result to the response DTO.
+- `IncidentAnalysisService` reads an incident snapshot and prepares
+  [grounding](rag.md#grounded-incident-analysis) once. It passes a citation
+  validation callback into `IncidentAnalysisRepairPolicy` and resolves source
+  metadata only after the policy returns a valid result.
 - `IncidentMapper` maps both existing incident responses and analysis results, including
   dedicated StructuredIncidentAnalysisDTO, ProbableCauseDTO and InvestigationStepDTO records.
   Existing incident response mapping now takes place in `IncidentService`.
@@ -31,17 +34,7 @@ return 504 with a fixed safe message. No analysis is saved.
   monotonic nanosecond supplier through constructor injection. `AiProperties`
   validates the application-owned model configuration.
 
-```text
-IncidentController -> IncidentAnalysisService -> IncidentRepository
-                                 |
-                                 v
-                      IncidentAnalysisRepairPolicy
-                                 |
-                                 v
-                      IncidentAnalysisGateway
-                        /                  \
-             OpenAI adapter             Ollama adapter
-```
+See the [end-to-end workflow](../../README.md#how-it-works).
 
 The analysis service uses `Propagation.NOT_SUPPORTED` to suspend any caller
 transaction. Repository `findById` finishes its own read transaction before the
@@ -53,7 +46,7 @@ updates are not reflected in an already-running request.
 
 `generatedAt` is the application receipt time in UTC. `latencyMs` measures the
 model call with a monotonic timer on initial success; after repair it measures the
-whole orchestration, not wall-clock subtraction. Tests inject fixed
+two generation attempts and intervening work, excluding prior retrieval. Tests inject fixed
 clock/timer values and never sleep.
 
 ## Dependency and configuration decisions
@@ -70,11 +63,11 @@ Without this, AI brings Jakarta 2.2.38 and the SDK brings non-Jakarta 2.2.31
 with duplicate classes; `/v3/api-docs` fails with `Schema.$dynamicRef()` missing.
 The existing OpenAPI test covers this compatibility regression.
 
-`OPENAI_API_KEY` is required only when `app.ai.provider=openai`; there is no production
-fallback key. `.env.example` is illustrative and is not automatically loaded.
-Only chat is enabled; embedding, image, moderation, speech and transcription
-auto-configurations are disabled. SDK retries are explicitly set to zero.
-No sampling parameters are imposed on the selected model.
+OpenAI chat and enabled OpenAI embeddings each require `OPENAI_API_KEY`.
+There is no fallback key. The application configures [embeddings](rag.md#embedding-orchestration)
+separately. Spring AI auto-configuration for embeddings, image, moderation,
+speech and transcription is disabled. SDK retries are set to zero.
+See the [configuration reference](../configuration.md).
 
 ## Explicit provider selection
 
@@ -106,8 +99,8 @@ replacement model must support the chosen Ollama options.
 
 OllamaChatModel in Spring AI 2.0.1 normalizes absent token counts to zero and applies
 a retry template. To preserve the gateway contract, the adapter instead uses the
-low-level official API. OllamaApi/Chat auto-configurations are excluded and the API
-is constructed only by the selected OllamaConfiguration. No automatic model pull,
+low-level official API. OllamaApi/Chat auto-configurations are excluded.
+OllamaConfiguration creates the chat API client. No automatic model pull,
 model-level retry, fallback or extra chat model bean is created.
 
 The raw response preserves nullable `prompt_eval_count` and `eval_count` as input
@@ -242,7 +235,7 @@ and verify configuration defaults, overrides and invalid values. MockMvc tests r
 JSON null usage, unchanged incident data and transaction suspension/restoration.
 The OpenAPI test checks the new operation, response codes and DTO descriptions/examples.
 OpenAI test contexts use fictional credentials and a loopback URL. Ollama contexts
-start with no OpenAI key, and unit tests mock OllamaApi. No test sends a real
+start with no OpenAI key, and unit tests mock OllamaApi. No default test sends a real
 provider request or consumes tokens.
 
 The adapter explicitly rejects null generation output as an empty response and
@@ -252,9 +245,12 @@ ChatResponseMetadata (`Objects.requireNonNullElse`), so ordinary construction ca
 produce a null getter result. The missing-metadata test exercises this constructor
 path without reflection; a separate test covers null generation output.
 
-There is no analysis persistence, provider fallback, RAG,
-tool calling. This endpoint is synchronous and has no new
-rate limiting or authentication. Repeated requests generate fresh analyses.
+The synchronous endpoint generates a fresh analysis on every request.
+There is no analysis persistence, provider fallback, tool calling, authentication
+or rate limiting. The [v3 evaluation](../evaluation/rag-evaluation.md) covers retrieval.
+
+### Historical integration results
+
 Two user-reported live smoke tests on 2026-09-27 succeeded with gpt-6-luna
 (see ADR-003). The second used incident-analysis-v1, took 5816 ms and produced
 383 output tokens within the 450-token budget; the response was complete.
@@ -276,8 +272,8 @@ The dedicated Jackson 3 `IncidentAnalysisConverter` rejects malformed JSON, trai
 content, unknown fields, invalid enums, missing/null required fields, duplicate keys
 and scalar coercion. It then invokes the complete application validator, including
 unique consecutive 1..N order checks, before returning a structured result.
-Conversion failures retain no Jackson cause, prompt or response; semantic validation
-failures retain only safe paths/messages. Both map to the fixed existing 502 response.
+Conversion failures retain no Jackson cause, prompt or response. Semantic failures
+carry safe paths and messages. If either persists after repair, the API returns 502.
 Empty output, provider failures and 504 transport timeout behavior are preserved.
 No regex fallback or SDK retry is introduced. The controlled policy below permits
 one additional request only after conversion/validation failure.
@@ -287,8 +283,8 @@ System and user messages stay separate; only user messages contain incident data
 The REST `content` field is removed atomically in favor of `analysis`; metadata and
 nullable usage semantics are unchanged. Swagger types are confined to REST DTOs.
 Tests cover schema request equality, nested DTO schemas, strict conversion, validation
-before return and safe ProblemDetail mapping. The two live tests below validate the
-observed integration paths. Broader model-quality evaluation, refusal behavior,
+before return and safe ProblemDetail mapping. The historical v2 runs below cover only their
+original integration paths. Broader model-quality evaluation, refusal behavior,
 provider-version compatibility and budget adequacy across incidents remain future work.
 
 ## Live structured-output smoke tests
@@ -337,14 +333,6 @@ still implement that single interface; the controller only knows the service.
 The always-enabled policy has a hard maximum of **two total attempts** and no
 configurable retry count, loops, recursive retry, background work or sleep.
 
-```text
-Controller -> Service -> RepairPolicy -> selected Gateway -> conversion + validation
-                             |
-                 conversion/validation failure only
-                             |
-                             +--------> same Gateway, repair=true (final attempt)
-```
-
 Only `IncidentAnalysisConversionException` or `IncidentAnalysisValidationException`
 from the initial attempt triggers repair. Success, empty output, provider/transport
 errors and timeouts never trigger it. Unknown incidents fail before the policy is
@@ -353,7 +341,7 @@ and provider/empty failures retain the safe 502 response, and timeout retains 50
 No provider fallback or SDK/transport retries are enabled.
 
 The repair request reuses the original title/description, selected provider,
-canonical JSON Schema and the active prompt version. The input carries a boolean repair
+selected sources, canonical JSON Schema and the active prompt version. The input carries a boolean repair
 flag. The shared prompt builder appends a fixed system instruction stating that the
 previous response failed structural or semantic validation and requesting a new,
 complete schema-compliant JSON answer. Initial system/user templates are unchanged.
@@ -361,7 +349,8 @@ No raw invalid response, exception text, validation diagnostics or stack trace i
 added. Incident data remains only in the original user message. OpenAI strict
 JSON_SCHEMA and Ollama format/think=false/num_predict apply on both attempts.
 
-Conversion stays inside the adapters. Before conversion, each adapter captures
+Conversion stays inside the adapters. The policy also retains the first call’s
+usage if the citation check rejects a converted answer. Before conversion, each adapter captures
 `IncidentAnalysisAttemptUsage`, an internal provider-neutral record of nullable
 input/output/total token counts. Conversion/validation exceptions carry only this
 safe telemetry (and existing safe validation paths), never raw response data or a
@@ -425,8 +414,15 @@ diagnostics. ADR-003 remains **Accepted**.
 
 ## V3 grounding contract
 
-The canonical `schemas/incident-analysis-v3.json` is used by both OpenAI strict JSON_SCHEMA and Ollama format schema. It requires a top-level `citationIds` array. A selected retrieval context is serialized as JSON in a separate user message; system rules treat Incident and source content as untrusted. The backend rejects unknown or duplicate IDs and resolves citation metadata only from selected sources. An empty citation list is valid and yields `grounded=false`. A semantic citation error may trigger the existing single repair attempt using the same context and IDs. Retrieval is never repeated during repair. See [ADR-008](../adr/ADR-008-grounded-incident-analysis.md).
-# Live RAG evaluation
+Both adapters use the [v3 contract](structured-incident-analysis.md#citation-ids).
+The backend serializes selected sources as JSON in a separate user message.
+It treats both the incident and the sources as untrusted data. The model
+returns `citationIds`. The backend rejects duplicate or unknown IDs before
+resolving metadata. An empty list yields `grounded=false`. A repair attempt
+reuses the same source IDs without another retrieval.
+See [ADR-008](../adr/ADR-008-grounded-incident-analysis.md).
+
+## Live RAG evaluation
 
 The optional [RAG evaluation harness](../evaluation/rag-evaluation.md) uses
 the existing v3 structured contract and repair policy. It is excluded from

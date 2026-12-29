@@ -30,3 +30,9 @@ No ANN index is created. The corpus is initially small, models cannot be mixed i
 ## Consequences
 
 OpenAI offers managed operations and may add per-token cost, latency and external transfer of chunk text. Ollama can keep text local but requires model installation and local compute. Both require transport-level timeout and safe error handling. This foundation has no background embedding or reindexing job, no retrieval and no knowledge context in the analysis prompt. A model or dimension change requires schema review and re-embedding.
+
+## Subsequent changes
+
+[ADR-006](ADR-006-exact-rag-retrieval.md) added retrieval, and
+[ADR-008](ADR-008-grounded-incident-analysis.md) added selected sources to the
+analysis prompt. There is still no background embedding or reindexing job.
