@@ -136,8 +136,9 @@ Since similarity scores from different embedding models aren’t directly
 comparable, I decided to configure the thresholds separately. A later
 evaluation with Ollama retrieved the expected runbook at 0.70.
 
-I set the scope, chose the architecture, and decided what the application
-may claim about a model’s answer. I used Codex for implementation and tests.
+I set the scope and decided what the application may claim about a model’s
+answer. I compared several architecture options with ChatGPT and chose
+which one to build. I used Codex for implementation and tests.
 
 ## Running locally
 
