@@ -8,6 +8,11 @@ An unknown incident UUID returns HTTP 404. Chat provider failures and
 empty model output return a sanitized 502 ProblemDetail. Chat transport timeouts
 return 504 with a fixed safe message. No analysis is saved.
 
+The service uses [`incident-analysis-v3`](#versioned-prompt-contract). The v1 and
+v2 examples below document earlier runs. For the current contract, see how
+the backend [checks citation IDs](#v3-grounding-contract) and
+[when it asks the model to regenerate the analysis](#controlled-structured-output-repair).
+
 ## Components and boundary
 
 - `IncidentApi` declares the HTTP and OpenAPI contract. `IncidentController` only
