@@ -1,9 +1,12 @@
 # Dev Assistant AI
 
-A payment service starts returning HTTP 503 because its database connection pool is exhausted.
-The team has a runbook for this, but someone still has to find it. Dev Assistant AI searches
-the service's knowledge base, asks a language model for likely causes and next steps, and
-returns the analysis with a reference to the runbook. When nothing relevant is found, the response says so.
+The Payment API starts returning HTTP 503, and HikariCP reports timeouts
+while waiting for a database connection. The team has a runbook for pool
+exhaustion, but someone still has to find it and check whether it applies.
+
+Dev Assistant AI searches the service’s knowledge base and asks a language
+model to suggest likely causes and what to check next. The response includes
+the retrieval status and any sources the model cited.
 
 **Java 21 · Spring Boot · Spring AI · PostgreSQL · pgvector · OpenAI · Ollama**
 
@@ -11,9 +14,10 @@ returns the analysis with a reference to the runbook. When nothing relevant is f
 
 ## What a response looks like
 
-This excerpt from a local Ollama run shows one of three hypotheses and the first investigation
-step for a synthetic payment incident. The model ranks the hypothesis as `HIGH`. That label
-expresses the model's judgment. It does not represent a measured probability.
+In this synthetic incident, a local model running through Ollama suggested
+three possible causes. The excerpt shows one of them and the first step
+in the investigation. The `HIGH` rating reflects the model’s qualitative
+judgment of likelihood. It does not represent a measured probability.
 
 ```json
 {
@@ -42,24 +46,28 @@ expresses the model's judgment. It does not represent a measured probability.
 }
 ```
 
-**The model proposes. Java checks what can be checked.**
+`groundingStatus=CONTEXT_PROVIDED` means the model received source text.
+In this example, the model cited `S1`. Java verified that the ID belonged
+to a source supplied for this request. The API sets `grounded=true` when
+at least one citation passes that check.
 
-Here, the backend verified that `S1` was one of the source IDs supplied
-to the model. `grounded=true` means at least one citation passed that
-check. Citations apply to the whole response. They do not show which
-claims a source supports or whether the diagnosis is correct.
+The citation applies to the whole response. It doesn’t tell me which of
+the three hypotheses the runbook supports or whether a blocking query
+actually caused the timeouts.
 
 [Full response with runtime IDs removed](docs/evaluation/examples/grounded-response.json)
 
-An unrelated accessibility issue in the same knowledge base returned `NO_RELEVANT_CONTEXT`,
-`grounded=false`, and no citations. The model still suggested general investigation steps.
-[Read the second response](docs/evaluation/examples/no-relevant-context-response.json).
+For an unrelated accessibility issue in the same knowledge base, the [second response](docs/evaluation/examples/no-relevant-context-response.json)
+reported `NO_RELEVANT_CONTEXT`, `grounded=false`, and no citations. The
+model still suggested general investigation steps.
 
 ## How it works
 
-Retrieval-augmented generation (RAG) connects two REST workflows.
-Upload commits the document before calling the embedding provider.
-`POST /api/v1/incidents/{id}/analysis` reads a saved incident without storing the answer.
+Two REST workflows share a PostgreSQL database. The upload service commits
+the document and its chunks before requesting embeddings. When you call
+`POST /api/v1/incidents/{id}/analysis`, the backend reads the saved incident
+and uses retrieval-augmented generation (RAG) when source material is
+available. It returns the analysis without storing it.
 
 ```mermaid
 flowchart TD
@@ -84,41 +92,52 @@ flowchart TD
     M --> O["Structured REST response"]
 ```
 
-Query embedding requires enabled RAG, a linked base and compatible vectors. Without them, analysis proceeds without sources.
-If retrieval fails, analysis can still proceed without retrieved context and reports `RETRIEVAL_FAILED`. A second invalid answer ends the request.
+The backend embeds the query only when RAG is enabled, the incident has
+a linked knowledge base, and compatible vectors exist. Otherwise, analysis
+continues without sources. If retrieval fails, the model can still suggest
+next steps without sources. The response then reports `RETRIEVAL_FAILED`.
 
 ## Engineering decisions
 
 - **Keep model calls outside database transactions.** A slow model call should not hold a database connection. Upload commits the document first, then writes each vector separately. This adds round trips, but the document survives an embedding failure.
-- **Resume incomplete uploads.** An external ID identifies a document within its knowledge base. Uploading the same normalized content reuses compatible embeddings and fills in missing ones. A change to normalized content replaces the old chunks. Check `embeddingStatus` and repeat the upload after `PARTIAL` or `PROVIDER_FAILED` to resume processing.
-- **Validate model output in Java.** Both providers receive the same JSON Schema. Strict Jackson conversion and application rules catch malformed answers and inconsistent fields. Only a conversion or validation failure allows one more generation, with no new retrieval or transport retry. That extra call can increase latency and cost.
-- **Resolve citations on the server.** The model returns IDs. Java rejects unknown or duplicate IDs and supplies document metadata from the selected chunks. A valid ID cannot establish source accuracy.
+- **Resume unfinished embedding work.** If `embeddingStatus` is `PARTIAL` or `PROVIDER_FAILED`, upload the document again with the same external ID in the same knowledge base. When the normalized content is unchanged, the service reuses compatible embeddings and resumes the remaining work. Changed content replaces the old chunks.
+- **Validate model output in Java.** Both providers receive the same JSON Schema. Strict Jackson conversion and application rules catch malformed answers and inconsistent fields. Only a conversion or validation failure allows one more generation attempt. It reuses the same context without another search or a transport retry. The extra call can increase latency and cost. A second invalid answer ends the request.
+- **Resolve citations on the server.** The model returns IDs. Java rejects unknown or duplicate IDs and looks up the document metadata for each citation in the selected chunks.
 - **Use exact vector search.** PostgreSQL filters by knowledge base, provider, model, and dimensions. Exact cosine search is easy to inspect on a small corpus and avoids tuning an approximate index. Scanning more vectors can increase latency.
 
 ## Evaluation
 
-Six synthetic retrieval scenarios cover two services. Four specify an expected document. The other two check unrelated input and isolation between knowledge bases.
+The retrieval evaluation uses six synthetic scenarios across two services.
+Four specify an expected document. The other two check an unrelated query
+and isolation between knowledge bases. Each scenario also identifies
+documents that must stay out of the results.
 
-| Embedding model | Threshold | Expected found | Forbidden hits |
+| Embedding model | Threshold | Expected document found | Chunks from excluded documents |
 |---|---:|---:|---:|
 | OpenAI `text-embedding-3-small` | 0.60 | 4 of 4 | 0 |
 | Ollama `nomic-embed-text` | 0.70 | 4 of 4 | 0 |
 
-The Ollama row comes from a saved evaluation report. The original OpenAI report is unavailable, so that row comes from the project's historical evaluation notes. Zero forbidden hits means no explicitly excluded document appeared. Other results may still be irrelevant.
+At the 0.70 threshold, four of the eight chunks returned in the Ollama run
+came from the expected documents. The other four had no positive relevance
+label. None came from an explicitly excluded document.
 
-Both thresholds were selected on this small corpus, so these results do not predict performance on real incidents. [Method, scores, and limitations](docs/evaluation/rag-evaluation.md)
+The Ollama figures come from a saved report. The original OpenAI report
+is unavailable, so the OpenAI figures come from historical project notes.
+Both thresholds were selected on this small corpus. The results don’t
+measure diagnostic accuracy or predict performance on real incidents.
+
+[Method, scores, and limitations](docs/evaluation/rag-evaluation.md)
 
 ## How I build with AI
 
-I set the scope, chose the architecture, and decided what the application
-may claim about a model's answer. I used Codex for implementation and tests.
+I initially used a similarity threshold of 0.70 for both embedding providers.
+In a live test with OpenAI embeddings, the search missed the runbook.
+Since similarity scores from different embedding models aren’t directly
+comparable, I decided to configure the thresholds separately. A later
+evaluation with Ollama retrieved the expected runbook at 0.70.
 
-Live testing changed one of my design decisions. I initially used a
-similarity threshold of 0.70 for both embedding providers. At that threshold,
-OpenAI embeddings missed the relevant runbook. Since similarity scores
-across embedding models are not directly comparable, I decided to configure
-thresholds separately. A later evaluation with Ollama retrieved the
-expected runbook at 0.70.
+I set the scope, chose the architecture, and decided what the application
+may claim about a model’s answer. I used Codex for implementation and tests.
 
 ## Running locally
 
@@ -172,7 +191,14 @@ Model output and similarity scores can vary. See [configuration](docs/configurat
 
 ## Limitations
 
-Use this API for trusted local demonstrations. Model calls are synchronous. It has no application-level authentication or authorization. Treat retrieved documents as untrusted. Live resistance to prompt injection remains untested. The thresholds need further calibration beyond the small synthetic corpus. Engineers must verify claims even when a citation is valid.
+This API is intended for trusted local demonstrations. Model calls are
+synchronous, and the application has no authentication or authorization
+layer.
+
+Treat retrieved documents as untrusted input. Resistance to prompt injection
+has yet to be tested with live model calls. The retrieval thresholds need
+further calibration on a broader corpus, and an engineer still needs to
+verify the model’s claims even when the citations are valid.
 
 ## Documentation and license
 
